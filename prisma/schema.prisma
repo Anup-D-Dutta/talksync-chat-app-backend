@@ -1,0 +1,280 @@
+// TalkSync database schema (PostgreSQL + Prisma 7)
+//
+// After changing this file run:
+//   npx prisma migrate dev --name <what-changed>
+//
+// The JavaScript client is generated into src/generated/prisma
+// (plain JS, so the backend doesn't need TypeScript).
+
+generator client {
+  provider   = "prisma-client-js"
+  output     = "../src/generated/prisma"
+  engineType = "client"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+/* ------------------------------------------------------------------ */
+/* Enums                                                               */
+/* ------------------------------------------------------------------ */
+
+enum Role {
+  USER
+  ADMIN
+}
+
+enum RequestStatus {
+  PENDING
+  ACCEPTED
+  REJECTED
+}
+
+enum MessageType {
+  text
+  image
+  video
+  audio
+  file
+  videoCall
+  audioCall
+}
+
+enum CallStatus {
+  completed
+  missed
+  rejected
+  cancelled
+}
+
+enum StatusType {
+  text
+  image
+}
+
+enum AuditAction {
+  BAN_USER
+  UNBAN_USER
+  MAKE_ADMIN
+  REMOVE_ADMIN
+}
+
+/* ------------------------------------------------------------------ */
+/* Users & friends                                                     */
+/* ------------------------------------------------------------------ */
+
+model User {
+  id           String    @id @default(uuid()) @db.Uuid
+  name         String    @db.VarChar(50)
+  username     String    @unique @db.VarChar(20)
+  email        String    @unique @db.VarChar(254)
+  password     String
+  avatar       Json?     // { url, public_id }
+  bio          String    @default("") @db.VarChar(140)
+  role         Role      @default(USER)
+  isBanned     Boolean   @default(false)
+  bannedAt     DateTime?
+  lastActiveAt DateTime?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  friends          Friendship[]    @relation("UserFriends")
+  friendOf         Friendship[]    @relation("FriendOfUser")
+  memberships      ChatMember[]
+  adminOfChats     Chat[]          @relation("ChatAdmin")
+  messages         Message[]
+  reads            MessageRead[]
+  reactions        Reaction[]
+  sentRequests     FriendRequest[] @relation("SentRequests")
+  receivedRequests FriendRequest[] @relation("ReceivedRequests")
+  pinnedChats      PinnedChat[]
+  statuses         Status[]
+  statusViews      StatusView[]
+  auditActions     AuditLog[]      @relation("AuditAdmin")
+  auditTargets     AuditLog[]      @relation("AuditTarget")
+
+  @@index([isBanned])
+  @@index([role])
+  @@index([createdAt])
+  @@index([lastActiveAt])
+}
+
+// Friendship is stored in both directions (A→B and B→A) for fast lookups
+model Friendship {
+  userId    String   @db.Uuid
+  friendId  String   @db.Uuid
+  createdAt DateTime @default(now())
+
+  user   User @relation("UserFriends", fields: [userId], references: [id], onDelete: Cascade)
+  friend User @relation("FriendOfUser", fields: [friendId], references: [id], onDelete: Cascade)
+
+  @@id([userId, friendId])
+  @@index([friendId])
+}
+
+model FriendRequest {
+  id         String        @id @default(uuid()) @db.Uuid
+  senderId   String        @db.Uuid
+  receiverId String        @db.Uuid
+  status     RequestStatus @default(PENDING)
+  createdAt  DateTime      @default(now())
+  updatedAt  DateTime      @updatedAt
+
+  sender   User @relation("SentRequests", fields: [senderId], references: [id], onDelete: Cascade)
+  receiver User @relation("ReceivedRequests", fields: [receiverId], references: [id], onDelete: Cascade)
+
+  @@index([receiverId, status])
+  @@index([senderId, status])
+}
+
+/* ------------------------------------------------------------------ */
+/* Chats & messages                                                    */
+/* ------------------------------------------------------------------ */
+
+model Chat {
+  id            String   @id @default(uuid()) @db.Uuid
+  name          String?  @db.VarChar(50)
+  isGroupChat   Boolean  @default(false)
+  avatar        Json?
+  adminId       String?  @db.Uuid
+  lastMessageId String?  @unique @db.Uuid
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  admin       User?        @relation("ChatAdmin", fields: [adminId], references: [id], onDelete: SetNull)
+  lastMessage Message?     @relation("ChatLastMessage", fields: [lastMessageId], references: [id], onDelete: SetNull)
+  members     ChatMember[]
+  messages    Message[]    @relation("ChatMessages")
+  pins        PinnedChat[]
+
+  @@index([updatedAt])
+}
+
+model ChatMember {
+  chatId   String   @db.Uuid
+  userId   String   @db.Uuid
+  joinedAt DateTime @default(now())
+
+  chat Chat @relation(fields: [chatId], references: [id], onDelete: Cascade)
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([chatId, userId])
+  @@index([userId])
+}
+
+model Message {
+  id           String      @id @default(uuid()) @db.Uuid
+  chatId       String      @db.Uuid
+  senderId     String      @db.Uuid
+  type         MessageType @default(text)
+  content      String      @default("")
+  attachments  Json        @default("[]") // [{ url, public_id, type, name, size, duration, width, height }]
+  callStatus   CallStatus?
+  callDuration Int         @default(0)
+  replyToId    String?     @db.Uuid
+  isEdited     Boolean     @default(false)
+  isDeleted    Boolean     @default(false)
+  createdAt    DateTime    @default(now())
+  updatedAt    DateTime    @updatedAt
+
+  chat          Chat          @relation("ChatMessages", fields: [chatId], references: [id], onDelete: Cascade)
+  sender        User          @relation(fields: [senderId], references: [id], onDelete: Cascade)
+  replyTo       Message?      @relation("MessageReplies", fields: [replyToId], references: [id], onDelete: SetNull)
+  replies       Message[]     @relation("MessageReplies")
+  lastMessageOf Chat?         @relation("ChatLastMessage")
+  reads         MessageRead[]
+  reactions     Reaction[]
+
+  @@index([chatId, createdAt])
+  @@index([senderId, createdAt])
+  @@index([createdAt])
+}
+
+model MessageRead {
+  messageId String   @db.Uuid
+  userId    String   @db.Uuid
+  readAt    DateTime @default(now())
+
+  message Message @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([messageId, userId])
+  @@index([userId])
+}
+
+model Reaction {
+  messageId String   @db.Uuid
+  userId    String   @db.Uuid
+  emoji     String   @db.VarChar(16)
+  createdAt DateTime @default(now())
+
+  message Message @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([messageId, userId]) // one reaction per user per message
+}
+
+model PinnedChat {
+  userId   String   @db.Uuid
+  chatId   String   @db.Uuid
+  pinnedAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  chat Chat @relation(fields: [chatId], references: [id], onDelete: Cascade)
+
+  @@id([userId, chatId])
+}
+
+/* ------------------------------------------------------------------ */
+/* Status (stories)                                                    */
+/* ------------------------------------------------------------------ */
+
+model Status {
+  id         String     @id @default(uuid()) @db.Uuid
+  userId     String     @db.Uuid
+  type       StatusType
+  text       String     @default("") @db.VarChar(700)
+  background Int        @default(0)
+  font       String     @default("sans") @db.VarChar(10)
+  media      Json?      // { url, public_id, width, height }
+  caption    String     @default("") @db.VarChar(300)
+  expiresAt  DateTime   // deleted by the cleanup job after this time
+  createdAt  DateTime   @default(now())
+
+  user  User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  views StatusView[]
+
+  @@index([userId, createdAt])
+  @@index([expiresAt])
+}
+
+model StatusView {
+  statusId String   @db.Uuid
+  userId   String   @db.Uuid
+  viewedAt DateTime @default(now())
+
+  status Status @relation(fields: [statusId], references: [id], onDelete: Cascade)
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([statusId, userId])
+}
+
+/* ------------------------------------------------------------------ */
+/* Admin                                                               */
+/* ------------------------------------------------------------------ */
+
+model AuditLog {
+  id        String      @id @default(uuid()) @db.Uuid
+  adminId   String      @db.Uuid
+  action    AuditAction
+  targetId  String      @db.Uuid
+  note      String      @default("") @db.VarChar(300)
+  createdAt DateTime    @default(now())
+
+  admin  User @relation("AuditAdmin", fields: [adminId], references: [id], onDelete: Cascade)
+  target User @relation("AuditTarget", fields: [targetId], references: [id], onDelete: Cascade)
+
+  @@index([createdAt])
+  @@index([targetId])
+}
