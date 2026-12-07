@@ -90,7 +90,12 @@ export const createGroupChat = async (
         admin: userId,
     });
 
-    return await repository.findById(chat._id);
+    const group = await repository.findById(chat._id);
+
+    // Let the other members see the new group right away
+    emitToUsers(uniqueMembers.filter((m) => m !== userId.toString()), SOCKET_EVENTS.CHAT_CREATED, group);
+
+    return group;
 };
 
 export const getMyChats = async (userId) => {

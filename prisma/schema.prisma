@@ -86,6 +86,7 @@ model User {
   messages         Message[]
   reads            MessageRead[]
   reactions        Reaction[]
+  starred          StarredMessage[]
   sentRequests     FriendRequest[] @relation("SentRequests")
   receivedRequests FriendRequest[] @relation("ReceivedRequests")
   pinnedChats      PinnedChat[]
@@ -185,6 +186,7 @@ model Message {
   lastMessageOf Chat?         @relation("ChatLastMessage")
   reads         MessageRead[]
   reactions     Reaction[]
+  starredBy     StarredMessage[]
 
   @@index([chatId, createdAt])
   @@index([senderId, createdAt])
@@ -213,6 +215,18 @@ model Reaction {
   user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@id([messageId, userId]) // one reaction per user per message
+}
+
+model StarredMessage {
+  userId    String   @db.Uuid
+  messageId String   @db.Uuid
+  createdAt DateTime @default(now())
+
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  message Message @relation(fields: [messageId], references: [id], onDelete: Cascade)
+
+  @@id([userId, messageId])
+  @@index([userId, createdAt])
 }
 
 model PinnedChat {

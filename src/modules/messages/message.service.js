@@ -1,7 +1,7 @@
 import * as messageRepository from "./message.repository.js";
 import * as chatRepository from "../chats/chat.repository.js";
 import { prisma } from "../../config/db.js";
-import { USER_BRIEF, isValidId, mapMessage, mapUser } from "../../db/mappers.js";
+import { MESSAGE_INCLUDE, USER_BRIEF, isValidId, mapMessage, mapUser } from "../../db/mappers.js";
 import ApiError from "../../utils/ApiError.js";
 import { emitToUsers } from "../../config/socket.js";
 import { SOCKET_EVENTS } from "../../sockets/events.js";
@@ -497,4 +497,75 @@ export const reactToMessage = async (userId, messageId, emoji) => {
     emitToUsers(chat.members, SOCKET_EVENTS.MESSAGE_REACTED, payload);
 
     return payload;
+};
+
+// Star / unstar a message (private to the user who stars it)
+export const toggleStar = async (userId, messageId) => {
+    if (!isValidId(messageId)) {
+        throw new ApiError(400, "Invalid message id.");
+    }
+
+    const message = await prisma.message.findUnique({
+        where: { id: messageId },
+        select: { id: true, chatId: true, isDeleted: true, type: true },
+    });
+
+    if (!message || message.isDeleted || CALL_TYPES.includes(message.type)) {
+        throw new ApiError(404, "Message not found.");
+    }
+
+    await getChatForMember(message.chatId, userId);
+
+    const key = { userId_messageId: { userId: String(userId), messageId } };
+    const existing = await prisma.starredMessage.findUnique({ where: key, select: { messageId: true } });
+
+    if (existing) {
+        await prisma.starredMessage.delete({ where: key });
+    } else {
+        await prisma.starredMessage.create({ data: { userId: String(userId), messageId } });
+    }
+
+    return { messageId, starred: !existing };
+};
+
+// My starred messages, newest star first (only chats I'm still in)
+export const getStarredMessages = async (userId) => {
+    const me = String(userId);
+
+    const rows = await prisma.starredMessage.findMany({
+        where: {
+            userId: me,
+            message: { isDeleted: false, chat: { members: { some: { userId: me } } } },
+        },
+        orderBy: { createdAt: "desc" },
+        take: 300,
+        include: {
+            message: {
+                include: {
+                    ...MESSAGE_INCLUDE,
+                    chat: {
+                        select: {
+                            id: true,
+                            name: true,
+                            isGroupChat: true,
+                            avatar: true,
+                            members: { select: { user: { select: USER_BRIEF } } },
+                        },
+                    },
+                },
+            },
+        },
+    });
+
+    return rows.map(({ message: m, createdAt }) => ({
+        ...mapMessage(m),
+        starredAt: createdAt,
+        chat: {
+            _id: m.chat.id,
+            name: m.chat.name,
+            isGroupChat: m.chat.isGroupChat,
+            avatar: m.chat.avatar,
+            members: m.chat.members.map((x) => mapUser(x.user)),
+        },
+    }));
 };

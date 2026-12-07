@@ -77,3 +77,17 @@ export const reactToMessage = asyncHandler(async (req, res) => {
 
     res.json(new ApiResponse(200, "Reaction updated.", result));
 });
+
+// PUT /api/messages/:id/star — star or unstar a message
+export const toggleStar = asyncHandler(async (req, res) => {
+    const result = await service.toggleStar(req.user._id, req.params.id);
+
+    res.json(new ApiResponse(200, result.starred ? "Message starred." : "Message unstarred.", result));
+});
+
+// GET /api/messages/starred — my starred messages
+export const getStarredMessages = asyncHandler(async (req, res) => {
+    const messages = await service.getStarredMessages(req.user._id);
+
+    res.json(new ApiResponse(200, "Starred messages fetched.", messages));
+});

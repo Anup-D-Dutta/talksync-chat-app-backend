@@ -9,6 +9,10 @@ import { saveCallMessage } from "../modules/messages/message.service.js";
 // How long an unanswered call rings before it becomes "missed"
 const RING_TIMEOUT_MS = 40 * 1000;
 
+// Phones drop their connection when the app is minimized or the network
+// switches. Keep a connected call alive this long while they reconnect.
+const RECONNECT_GRACE_MS = 60 * 1000;
+
 // userId -> Set<socketId>  (a user can have several tabs/devices open)
 const onlineUsers = new Map();
 
@@ -54,6 +58,7 @@ const finishCall = (io, call, status, reason) => {
     if (!activeCalls.has(call.callId)) return;
 
     clearTimeout(call.timer);
+    Object.values(call.dropTimers || {}).forEach(clearTimeout);
 
     activeCalls.delete(call.callId);
     userCalls.delete(call.callerId);
@@ -380,6 +385,26 @@ export const registerChatEvents = (io) => {
             io.to(otherPartyTarget(call, userId)).emit(E.RTC_ANSWER, { callId, answer, from: userId });
         });
 
+        // Back online after a dropped connection: carry on with the same call
+        socket.on(E.CALL_RESUME, ({ callId } = {}, ack) => {
+            const reply = toSafeAck(ack);
+            const call = getCallForUser(callId, userId);
+
+            if (!call || !call.acceptedAt) return reply({ ok: false });
+
+            if (userId === call.callerId) call.callerSocket = socket.id;
+            else call.receiverSocket = socket.id;
+
+            if (call.dropTimers?.[userId]) {
+                clearTimeout(call.dropTimers[userId]);
+                delete call.dropTimers[userId];
+            }
+
+            io.to(otherPartyTarget(call, userId)).emit(E.CALL_PEER_RESUMED, { callId });
+
+            reply({ ok: true });
+        });
+
         socket.on(E.ICE_CANDIDATE, ({ callId, candidate } = {}) => {
             const call = getCallForUser(callId, userId);
 
@@ -413,7 +438,17 @@ export const registerChatEvents = (io) => {
 
                 if (wasInCall) {
                     if (call.acceptedAt) {
-                        finishCall(io, call, "completed", "disconnected");
+                        // Don't hang up yet: give them time to come back (CALL_RESUME)
+                        if (userId === call.callerId) call.callerSocket = null;
+                        else call.receiverSocket = null;
+
+                        call.dropTimers ||= {};
+                        clearTimeout(call.dropTimers[userId]);
+                        call.dropTimers[userId] = setTimeout(() => {
+                            finishCall(io, call, "completed", "disconnected");
+                        }, RECONNECT_GRACE_MS);
+
+                        io.to(otherPartyTarget(call, userId)).emit(E.CALL_PEER_RECONNECTING, { callId: call.callId });
                     } else if (userId === call.callerId) {
                         finishCall(io, call, "cancelled", "cancelled");
                     } else {

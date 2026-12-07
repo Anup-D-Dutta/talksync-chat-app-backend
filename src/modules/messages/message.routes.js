@@ -8,8 +8,10 @@ const router = Router();
 router.post("/", protect, controller.sendMessage);
 router.post("/media", protect, uploadMedia.single("file"), controller.sendMediaMessage);
 router.put("/:id/reactions", protect, controller.reactToMessage);
+router.put("/:id/star", protect, controller.toggleStar);
 // must be before "/:id" style routes
 router.get("/calls", protect, controller.getCallHistory);
+router.get("/starred", protect, controller.getStarredMessages);
 router.put("/chat/:chatId/read", protect, controller.markChatAsRead);
 router.get("/chat/:chatId", protect, controller.getMessages);
 router.put("/:id", protect, controller.editMessage);

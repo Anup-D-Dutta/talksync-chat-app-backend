@@ -22,6 +22,7 @@ export const SOCKET_EVENTS = {
     STATUS_DELETED: "status_deleted",
     CHAT_CLEARED: "chat_cleared",
     CHAT_DELETED: "chat_deleted",
+    CHAT_CREATED: "chat_created",
 
     TYPING: "typing",
     STOP_TYPING: "stop_typing",
@@ -38,6 +39,9 @@ export const SOCKET_EVENTS = {
     CALL_REJECTED: "call_rejected",
     CALL_ENDED: "call_ended",
     CALL_MEDIA_STATE: "call_media_state",
+    CALL_RESUME: "call_resume",
+    CALL_PEER_RECONNECTING: "call_peer_reconnecting",
+    CALL_PEER_RESUMED: "call_peer_resumed",
 
     // WebRTC signaling
     RTC_OFFER: "rtc_offer",
